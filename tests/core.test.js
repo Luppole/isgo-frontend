@@ -117,6 +117,67 @@ for (const [name, makeStore] of [['memory', () => new MemoryStore()], ['database
       assert.equal(dana('board', { id: a.id }).marks.length, 1);
     });
 
+    describe('a quiz', () => {
+      const questions = [
+        { text: '2 + 2', options: ['3', '4'], right: 1 },
+        { text: 'The slope of x²', options: ['x', '2x', '2'], right: 1 },
+      ];
+      let id, quiz;
+      beforeEach(() => {
+        id = dana('createClass', { name: 'Algebra', subject: 'Math' }).id;
+        omer('joinClass', { id });
+        quiz = dana('addQuiz', { id, title: 'Warm up', questions });
+      });
+
+      it('hides the right answers until somebody has answered', () => {
+        const before = omer('quizzes', { id })[0];
+        assert.deepEqual(before.questions, questions.map(({ text, options }) => ({ text, options })));
+        assert.equal(before.scores, undefined);
+        const after = omer('answerQuiz', { id: quiz.id, choices: [1, 0] });
+        assert.equal(after.own.score, 1);
+        assert.equal(after.questions[1].right, 1);
+        assert.deepEqual(after.questions[1].votes, [1, 0, 0]);
+        assert.equal(after.scores, undefined);
+      });
+
+      it('shows the scores to the author', () => {
+        omer('answerQuiz', { id: quiz.id, choices: [1, 1] });
+        assert.deepEqual(dana('quizzes', { id })[0].scores, [{ id: 'omer', name: 'Omer', score: 2 }]);
+      });
+
+      it('takes one complete answer from each member', () => {
+        for (const choices of [undefined, [1], [1, 3], [1, -1], [1, '1'], [1, 1, 1]])
+          refuses(() => omer('answerQuiz', { id: quiz.id, choices }), /every question/);
+        omer('answerQuiz', { id: quiz.id, choices: [0, 0] });
+        refuses(() => omer('answerQuiz', { id: quiz.id, choices: [1, 1] }), /already/);
+        refuses(() => dana('answerQuiz', { id: quiz.id, choices: [1, 1] }), /You made/);
+        refuses(() => core.run('noa', 'answerQuiz', { id: quiz.id, choices: [1, 1] }), /Join/);
+        refuses(() => core.run('noa', 'quizzes', { id }), /Join/);
+      });
+
+      it('refuses questions that nobody could answer', () => {
+        const add = (question) => () => omer('addQuiz', { id, title: 'x', questions: [{ ...questions[0], ...question }] });
+        refuses(add({ options: ['4'] }), /2 to 6/);
+        refuses(add({ options: ['4', ' 4'] }), /twice/);
+        refuses(add({ options: ['4', ' '] }), /Answer 2 of question 1 is missing/);
+        refuses(add({ right: 2 }), /Mark the right/);
+        refuses(add({ right: undefined }), /Mark the right/);
+        refuses(add({ text: '' }), /missing/);
+        refuses(() => omer('addQuiz', { id, title: 'x', questions: [] }), /needs a question/);
+      });
+
+      it('disappears with its answers', () => {
+        omer('answerQuiz', { id: quiz.id, choices: [1, 1] });
+        refuses(() => omer('removeQuiz', { id: quiz.id }), /Only the person/);
+        dana('removeQuiz', { id: quiz.id });
+        assert.equal(core.store.list('answer', quiz.id).length, 0);
+        const next = omer('addQuiz', { id, title: 'Again', questions });
+        dana('answerQuiz', { id: next.id, choices: [1, 1] });
+        dana('deleteClass', { id });
+        assert.equal(core.store.list('quiz', id).length + core.store.list('answer', next.id).length, 0);
+      });
+    });
+
     it('shows a profile with what somebody did', () => {
       dana('saveProfile', { about: 'Hello', school: 'Technion', subjects: 'Math, Physics' });
       const { id } = dana('createClass', { name: 'Algebra', subject: 'Math' });

@@ -9,7 +9,7 @@
 /** An error whose text is meant for the person using the app. */
 export class Refused extends Error {}
 
-export const LIMITS = { classes: 50, members: 100, pages: 20, marks: 5000, image: 700_000, messages: 200 };
+export const LIMITS = { classes: 50, members: 100, pages: 20, marks: 5000, image: 700_000, messages: 200, quizzes: 50, questions: 20, options: 6 };
 
 const SHAPES = ['pen', 'line', 'rect', 'ellipse', 'text', 'image'];
 const newId = () => crypto.randomUUID();
@@ -179,6 +179,7 @@ const ACTIONS = {
   deleteClass(core, user, { id }) {
     const found = core.classOf(user, id);
     if (found.owner !== user) throw new Refused('Only the person who made the class can delete it.');
+    for (const quiz of core.store.list('quiz', found.id)) dropQuiz(core, quiz.id);
     for (const kind of ['lesson', 'mark', 'message'])
       for (const record of core.store.list(kind, found.id)) core.store.remove(kind, record.id);
     core.store.remove('class', found.id);
@@ -210,6 +211,55 @@ const ACTIONS = {
     if (lesson.by !== user && found.owner !== user) throw new Refused('Only its teacher can cancel a lesson.');
     core.store.remove('lesson', lesson.id);
     core.tell(found, { type: 'lessons' });
+  },
+
+  quizzes: (core, user, { id }) =>
+    core.store
+      .list('quiz', core.classOf(user, id).id)
+      .reverse()
+      .map((quiz) => showQuiz(core, user, quiz)),
+
+  addQuiz(core, user, { id, title, questions }) {
+    const found = core.classOf(user, id);
+    if (core.store.list('quiz', found.id).length >= LIMITS.quizzes)
+      throw new Refused(`A class can have up to ${LIMITS.quizzes} quizzes. Delete an old one first.`);
+    const quiz = {
+      id: newId(),
+      class: found.id,
+      title: text(title, 'The title', 100),
+      questions: checkQuestions(questions),
+      by: user,
+      at: core.now(),
+    };
+    core.store.put('quiz', quiz.id, found.id, quiz);
+    core.tell(found, { type: 'quizzes' });
+    return showQuiz(core, user, quiz);
+  },
+
+  /** Answers a whole quiz at once. Only the first try counts, because the right answers are shown after it. */
+  answerQuiz(core, user, { id, choices }) {
+    const quiz = core.store.get('quiz', String(id));
+    if (!quiz) throw new Refused('This quiz does not exist anymore.');
+    const found = core.classOf(user, quiz.class);
+    if (quiz.by === user) throw new Refused('You made this quiz, so you know the answers.');
+    const own = `${quiz.id}|${user}`;
+    if (core.store.get('answer', own)) throw new Refused('You already answered this quiz.');
+    const fits = (choice, i) => Number.isInteger(choice) && choice >= 0 && choice < quiz.questions[i].options.length;
+    if (!Array.isArray(choices) || choices.length !== quiz.questions.length || !choices.every(fits))
+      throw new Refused('Choose an answer for every question.');
+    const score = choices.filter((choice, i) => choice === quiz.questions[i].right).length;
+    core.store.put('answer', own, quiz.id, { by: user, choices, score, at: core.now() });
+    core.tell(found, { type: 'quizzes' });
+    return showQuiz(core, user, quiz);
+  },
+
+  removeQuiz(core, user, { id }) {
+    const quiz = core.store.get('quiz', String(id));
+    if (!quiz) return;
+    const found = core.classOf(user, quiz.class);
+    if (quiz.by !== user && found.owner !== user) throw new Refused('Only the person who made a quiz can delete it.');
+    dropQuiz(core, quiz.id);
+    core.tell(found, { type: 'quizzes' });
   },
 
   messages: (core, user, { id }) => latest(core, core.classOf(user, id).id),
@@ -297,6 +347,41 @@ function post(core, user, room, body) {
 }
 
 const latest = (core, room) => core.store.list('message', room).slice(-LIMITS.messages);
+
+function checkQuestions(questions) {
+  if (!Array.isArray(questions) || !questions.length) throw new Refused('A quiz needs a question.');
+  if (questions.length > LIMITS.questions) throw new Refused(`A quiz has up to ${LIMITS.questions} questions.`);
+  return questions.map((question, i) => {
+    const name = `Question ${i + 1}`;
+    const options = Array.isArray(question?.options) ? question.options : [];
+    if (options.length < 2 || options.length > LIMITS.options) throw new Refused(`${name} needs 2 to ${LIMITS.options} answers.`);
+    const clean = options.map((option, n) => text(option, `Answer ${n + 1} of question ${i + 1}`, 200));
+    if (new Set(clean).size < clean.length) throw new Refused(`${name} has the same answer twice.`);
+    if (!Number.isInteger(question.right) || !(question.right in clean)) throw new Refused(`Mark the right answer of question ${i + 1}.`);
+    return { text: text(question.text, name, 300), options: clean, right: question.right };
+  });
+}
+
+/** What one person may see of a quiz. The right answers stay on the server until that person has answered. */
+function showQuiz(core, user, quiz) {
+  const answers = core.store.list('answer', quiz.id);
+  const mine = quiz.by === user;
+  const own = answers.find((a) => a.by === user) ?? null;
+  const shown = { ...quiz, by: core.person(quiz.by), mine, answered: answers.length, own };
+  if (!mine && !own) return { ...shown, questions: quiz.questions.map(({ text, options }) => ({ text, options })) };
+  shown.questions = quiz.questions.map((question, i) => ({
+    ...question,
+    votes: question.options.map((_, option) => answers.filter((a) => a.choices[i] === option).length),
+  }));
+  // Everybody sees how the class did, but only the author sees who got which score.
+  if (mine) shown.scores = answers.map((a) => ({ ...core.person(a.by), score: a.score })).sort((a, b) => b.score - a.score);
+  return shown;
+}
+
+function dropQuiz(core, id) {
+  for (const answer of core.store.list('answer', id)) core.store.remove('answer', `${id}|${answer.by}`);
+  core.store.remove('quiz', id);
+}
 
 function checkMark(mark, pages) {
   const number = (value) => {

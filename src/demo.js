@@ -31,6 +31,15 @@ export function fillDemo(core) {
   draw({ shape: 'text', x: 1060, y: 300, text: 'slope = 0', size: 44, color: '#c8324b' });
   draw({ shape: 'text', x: 1130, y: 440, text: 'f(x) = 4 - x²', size: 44, color: '#24319c' });
 
+  core.run(noa, 'addQuiz', {
+    id: math.id,
+    title: 'Derivatives, warm up',
+    questions: [
+      { text: 'What is the derivative of x²?', options: ['x', '2x', '2', 'x³'], right: 1 },
+      { text: 'What is the slope at the top of the curve on the board?', options: ['4', '-1', '0'], right: 2 },
+    ],
+  });
+
   core.run(omer, 'createClass', {
     name: 'English conversation',
     subject: 'English',
