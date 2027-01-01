@@ -1,6 +1,7 @@
+import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
-import reactRefresh from '@vitejs/plugin-react-refresh';
 
 export default defineConfig({
-  plugins: [reactRefresh()],
+  plugins: [react()],
+  server: { proxy: { '/health': 'http://localhost:3000', '/live': { target: 'ws://localhost:3000', ws: true } } },
 });
