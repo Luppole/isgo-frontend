@@ -6,6 +6,7 @@ import { Dialog } from '../components/Dialog.jsx';
 import { Field, Form } from '../components/Form.jsx';
 import { Lessons } from '../components/Lessons.jsx';
 import { Messages } from '../components/Messages.jsx';
+import { Quizzes } from '../components/Quizzes.jsx';
 import { useLoad } from '../useLoad.js';
 
 export function Classroom() {
@@ -14,6 +15,7 @@ export function Classroom() {
   const navigate = useNavigate();
   const room = useLoad('class', { id }, ['class']);
   const lessons = useLoad('lessons', { id }, ['lessons']);
+  const quizzes = useLoad('quizzes', { id }, ['quizzes']);
   const messages = useLoad('messages', { id });
   const [tab, setTab] = useState('Chat');
   const [dialog, setDialog] = useState('');
@@ -34,6 +36,7 @@ export function Classroom() {
   if (!room.value) return <main />;
   const item = room.value;
   const mine = item.owner.id === me.id;
+  const unanswered = quizzes.value?.some((quiz) => !quiz.mine && !quiz.own);
 
   const end = async () => {
     await call(mine ? 'deleteClass' : 'leaveClass', { id });
@@ -48,9 +51,10 @@ export function Classroom() {
       </div>
       <aside>
         <div className="tabs" role="group" aria-label="Class">
-          {['Chat', 'Lessons', 'Members'].map((name) => (
+          {['Chat', 'Lessons', 'Quizzes', 'Members'].map((name) => (
             <button key={name} aria-pressed={tab === name} onClick={() => setTab(name)}>
               {name}
+              {name === 'Quizzes' && unanswered && <span className="dot" role="img" aria-label="Not answered yet" />}
             </button>
           ))}
         </div>
@@ -68,6 +72,7 @@ export function Classroom() {
             <button onClick={() => setDialog('lesson')}>Plan a lesson</button>
           </div>
         )}
+        {tab === 'Quizzes' && <Quizzes key={id} id={id} quizzes={quizzes.value ?? []} owner={mine} />}
         {tab === 'Members' && (
           <div className="panel">
             <ul>
@@ -102,7 +107,7 @@ export function Classroom() {
         <Dialog title={mine ? `Delete ${item.name}?` : `Leave ${item.name}?`} onClose={() => setDialog('')}>
           <p>
             {mine
-              ? 'The board, the chat and the lessons are deleted for everyone. This can’t be undone.'
+              ? 'The board, the chat, the lessons and the quizzes are deleted for everyone. This can’t be undone.'
               : 'You can join again whenever you like.'}
           </p>
           <div className="buttons">

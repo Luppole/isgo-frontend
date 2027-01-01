@@ -514,7 +514,8 @@ main > section {
 
 .tabs {
   display: flex;
-  gap: 16px;
+  justify-content: space-between;
+  gap: 8px;
   border-bottom: 1.5px solid var(--line);
 }
 
@@ -616,6 +617,153 @@ main > section {
   margin-inline-end: auto;
 }
 
+/* Quizzes */
+
+.quizzes li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1.5px solid var(--line);
+}
+
+.quizzes li > div {
+  display: grid;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+input[type='radio'] {
+  flex: none;
+  width: 20px;
+  min-height: 0;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--blue);
+}
+
+.question {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.question legend {
+  margin-bottom: 8px;
+  padding: 0;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.question label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 42px;
+  padding: 8px 12px;
+  border: 1.5px solid var(--line);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.question label:hover {
+  background: var(--desk);
+}
+
+.question label:has(:checked) {
+  border-color: var(--blue);
+}
+
+.question > button {
+  justify-self: start;
+}
+
+.question.edit > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.question.edit + .question.edit {
+  padding-top: 16px;
+  border-top: 1.5px solid var(--line);
+}
+
+.results {
+  display: grid;
+  gap: 24px;
+}
+
+.results > p {
+  margin: 0;
+}
+
+.results ul {
+  display: grid;
+  gap: 4px;
+}
+
+.results li {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+/* How many chose the answer, as a bar behind it */
+.results li > i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--desk);
+}
+
+.results li.right > i {
+  background: var(--marker);
+}
+
+.results li > :not(i) {
+  position: relative;
+}
+
+.results li > .lucide,
+.results li > span:empty {
+  flex: none;
+  width: 20px;
+}
+
+.results li > span:not(:empty) {
+  flex: 1;
+  min-width: 0;
+}
+
+.results li small {
+  flex: none;
+  color: inherit;
+}
+
+.results .scores li {
+  padding: 0;
+  min-height: 32px;
+}
+
+.results .scores span:last-child {
+  flex: none;
+}
+
+.remove {
+  margin-top: 24px;
+}
+
 /* Dialog */
 
 dialog {
@@ -647,6 +795,11 @@ dialog::backdrop {
 }
 
 @media (max-width: 860px) {
+  .tabs {
+    justify-content: start;
+    gap: 16px;
+  }
+
   .classroom {
     grid-template-columns: minmax(0, 1fr);
     padding: 16px;
