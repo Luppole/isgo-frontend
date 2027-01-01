@@ -1,155 +1,183 @@
-import axios from 'axios';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { Core, Refused } from '../shared/core.js';
+import { MemoryStore } from '../shared/memory.js';
+import { fillDemo } from './demo.js';
 
-const API_URL = 'https://isgoserver.ddns.net';
+/**
+ * The website talks to a server when there is one at the same address. Without a server,
+ * such as on a static host, it runs the same code in the browser as a demo.
+ */
+const listeners = new Set();
+const watchers = new Set();
+let state = { ready: false, demo: false, online: true, me: null };
+let backend = null;
 
-export const register = async (username, password, email) => {
-  try {
-    const response = await axios.post(`${API_URL}/register`, { username, password, email });
-    return response.data;
-  } catch (error) {
-    console.error('Error during registration:', error);
-    throw error;
-  }
-};
+function set(next) {
+  state = { ...state, ...next };
+  watchers.forEach((watcher) => watcher());
+}
 
-export const login = async (username, password) => {
-  try {
-    const response = await axios.post(`${API_URL}/login`, { username, password });
-    return response.data;
-  } catch (error) {
-    console.error('Error during login:', error);
-    throw error;
-  }
-};
+const receive = (event) => listeners.forEach((listener) => listener(event));
 
-export const confirmEmail = async (username, confirmationCode) => {
-  try {
-    const response = await axios.post(`${API_URL}/confirm`, { username, confirmationCode });
-    return response.data;
-  } catch (error) {
-    console.error('Error during confirmation:', error);
-    throw error;
-  }
-};
+export const call = (action, args) => backend.call(action, args);
 
-export const saveUserInfo = async (username, firstName, lastName, email, institute, nationality, city, phone, subjects, aboutMe) => {
-  try {
-    const response = await axios.post(`${API_URL}/saveuserinfo`, {
-      username,
-      firstName,
-      lastName,
-      email,
-      institute,
-      nationality,
-      city,
-      phone,
-      subjects,
-      aboutMe
+export async function begin() {
+  const server = await fetch('/health')
+    .then((response) => response.json())
+    .then((body) => body.isgo === true)
+    .catch(() => false);
+  backend = server ? remote() : local();
+  set({ demo: !server });
+  await backend.begin();
+  set({ ready: true });
+}
+
+export async function signIn(action, args) {
+  const { token, me } = await backend.call(action, args);
+  backend.remember(token);
+  set({ me });
+}
+
+export async function signOut() {
+  await backend.call('signOut').catch(() => {});
+  backend.remember(null);
+  set({ me: null });
+}
+
+export const refreshMe = (me) => set({ me });
+
+function remote() {
+  let socket;
+  let count = 0;
+  let wait = 500;
+  const waiting = new Map();
+
+  const open = () =>
+    new Promise((resolve) => {
+      socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/live`);
+      socket.onmessage = ({ data }) => {
+        const { id, result, error, event } = JSON.parse(data);
+        if (event) return receive(event);
+        const request = waiting.get(id);
+        waiting.delete(id);
+        if (error) request?.reject(new Refused(error));
+        else request?.resolve(result);
+      };
+      socket.onopen = async () => {
+        wait = 500;
+        const again = !state.online;
+        await resume();
+        set({ online: true });
+        // Things may have happened while the connection was down.
+        if (again) receive({ type: 'reconnected' });
+        resolve();
+      };
+      socket.onclose = () => {
+        set({ online: false });
+        waiting.forEach((request) => request.reject(new Refused('There is no connection right now.')));
+        waiting.clear();
+        setTimeout(() => open().then(resolve), wait);
+        wait = Math.min(wait * 2, 15_000);
+      };
     });
-    return response.data;
-  } catch (error) {
-    console.error('Error saving user info:', error);
-    throw error;
-  }
-};
 
-export const getClasses = async () => {
-  try {
-    const response = await axios.get(`${API_URL}/classes`);
-    return response.data;
-  } catch (error) {
-    console.error('Error fetching classes:', error);
-    throw error;
-  }
-};
+  const resume = async () => {
+    const token = localStorage.getItem('isgo-session');
+    if (!token) return;
+    try {
+      set({ me: (await api.call('resume', { token })).me });
+    } catch (error) {
+      if (!/Sign in/.test(error.message)) return;
+      api.remember(null);
+      set({ me: null });
+    }
+  };
 
-export const addClass = async (className, description, subject, professor) => {
-  try {
-    const response = await axios.post(`${API_URL}/addclass`, { name: className, description, subject, professor });
-    return response.data;
-  } catch (error) {
-    console.error('Error adding class:', error);
-    throw error;
-  }
-};
+  const api = {
+    begin: open,
+    call: (action, args) =>
+      new Promise((resolve, reject) => {
+        if (socket.readyState !== WebSocket.OPEN) return reject(new Refused('There is no connection right now.'));
+        waiting.set(++count, { resolve, reject });
+        socket.send(JSON.stringify({ id: count, action, args }));
+      }),
+    remember: (token) => (token ? localStorage.setItem('isgo-session', token) : localStorage.removeItem('isgo-session')),
+  };
+  return api;
+}
 
-export const fetchClassById = async (classId) => {
-  try {
-    const response = await axios.get(`${API_URL}/classes/${classId}`);
-    return response.data;
-  } catch (error) {
-    console.error('Error fetching class by ID:', error);
-    throw error;
-  }
-};
+/** The demo. Tabs of the same browser share the data, so two tabs can be two people. */
+function local() {
+  const KEY = 'isgo-demo';
+  const store = new MemoryStore();
+  const tabs = new BroadcastChannel(KEY);
+  let user = null;
 
-export const fetchCanvasState = async (classId) => {
-  try {
-    const response = await axios.get(`${API_URL}/canvas/${classId}`);
-    return response.data;
-  } catch (error) {
-    console.error('Error fetching canvas state:', error);
-    throw error;
-  }
-};
+  const deliver = ({ users, event }) => users.includes(user) && receive(event);
+  tabs.onmessage = ({ data }) => deliver(data);
+  const core = new Core(store, (users, event) => {
+    tabs.postMessage({ users, event });
+    queueMicrotask(() => deliver({ users, event }));
+  });
 
-export const saveCanvasState = async (classId, canvasState) => {
-  try {
-    await axios.post(`${API_URL}/canvas/${classId}`, { canvas_state: canvasState });
-  } catch (error) {
-    console.error('Error saving canvas state:', error);
-    throw error;
-  }
-};
+  const read = () => {
+    const saved = localStorage.getItem(KEY);
+    if (saved) store.load(JSON.parse(saved));
+  };
+  const save = () => {
+    try {
+      localStorage.setItem(KEY, JSON.stringify([...store.records.values()]));
+    } catch {
+      throw new Refused('The demo is full. Erase a picture or a board first.');
+    }
+  };
+  const signInAs = (name) => {
+    user = core.addUser(name);
+    save();
+    return { token: user, me: core.run(user, 'me') };
+  };
 
-export const sendDirectMessage = async (sender, receiver, message) => {
-  try {
-    const response = await axios.post(`${API_URL}/direct-messages/send`, { sender, receiver, message });
-    return response.data;
-  } catch (error) {
-    console.error('Error sending direct message:', error);
-    throw error;
-  }
-};
+  return {
+    async begin() {
+      read();
+      if (!store.records.size) {
+        fillDemo(core);
+        save();
+      }
+      const last = sessionStorage.getItem(KEY);
+      if (last) set({ me: signInAs(last).me });
+    },
+    async call(action, args) {
+      if (action === 'show') return core.run(user, action, args);
+      read();
+      if (action === 'signIn') return signInAs(args.name);
+      if (action === 'signOut') return (user = null);
+      const result = core.run(user, action, args);
+      save();
+      return result;
+    },
+    remember: (name) => (name ? sessionStorage.setItem(KEY, name) : sessionStorage.removeItem(KEY)),
+  };
+}
 
-export const fetchDirectMessages = async (username, otherUsername) => {
-  try {
-    const response = await axios.get(`${API_URL}/direct-messages/${username}/${otherUsername}`);
-    return response.data;
-  } catch (error) {
-    console.error('Error fetching direct messages:', error);
-    throw error;
-  }
-};
+export const useApp = () =>
+  useSyncExternalStore(
+    (watcher) => {
+      watchers.add(watcher);
+      return () => watchers.delete(watcher);
+    },
+    () => state,
+  );
 
-export const fetchConversations = async (username) => {
-  try {
-    const response = await axios.get(`${API_URL}/conversations/${username}`);
-    return response.data;
-  } catch (error) {
-    console.error('Error fetching conversations:', error);
-    throw error;
-  }
-};
-
-// Add missing chat API functions
-
-export const fetchChatMessages = async (classId) => {
-  try {
-    const response = await axios.get(`${API_URL}/api/chat/${classId}`);
-    return response.data;
-  } catch (error) {
-    console.error('Error fetching chat messages:', error);
-    throw error;
-  }
-};
-
-export const sendChatMessage = async (classId, username, message) => {
-  try {
-    const response = await axios.post(`${API_URL}/api/chat`, { classId, username, message });
-    return response.data;
-  } catch (error) {
-    console.error('Error sending chat message:', error);
-    throw error;
-  }
-};
+/** Calls the handler for everything that others do. */
+export function useEvents(handler) {
+  const latest = useRef(handler);
+  useEffect(() => {
+    latest.current = handler;
+  });
+  useEffect(() => {
+    const listener = (event) => latest.current(event);
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  }, []);
+}
