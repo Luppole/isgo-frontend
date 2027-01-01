@@ -1,87 +1,81 @@
-import React, { useContext, useEffect } from 'react';
-import { BrowserRouter as Router, Route, Routes, Navigate, useNavigate } from 'react-router-dom';
-import Home from './Home';
-import Classroom from './Classroom';
-import Login from './Login';
-import Register from './Register';
-import Confirm from './Confirm';
-import UserInfo from './UserInfo';
-import Profile from './Profile';
-import CreateClass from './CreateClass';
-import Classes from './Classes';
-import Chat from './Chat';
-import { AuthContext, AuthProvider } from './AuthContext';
-import axios from 'axios';
-import './App.css';
+import { useEffect, useState } from 'react';
+import { Link, NavLink, Route, Routes, useLocation } from 'react-router-dom';
+import { signOut, useApp, useEvents } from './api.js';
+import { Classes } from './pages/Classes.jsx';
+import { Classroom } from './pages/Classroom.jsx';
+import { Home } from './pages/Home.jsx';
+import { Inbox } from './pages/Inbox.jsx';
+import { Profile } from './pages/Profile.jsx';
+import { SignIn } from './pages/SignIn.jsx';
 
-function AppContent() {
-  const { isAuthenticated, username, logout } = useContext(AuthContext);
-  const navigate = useNavigate();
+const TITLES = { '': 'Home', classes: 'Classes', class: 'Classroom', messages: 'Messages', people: 'Profile' };
 
+export function App() {
+  const { ready, me, demo, online } = useApp();
+  const { pathname } = useLocation();
+  const [unread, setUnread] = useState(false);
+  const inMessages = pathname.startsWith('/messages');
+
+  useEvents((event) => {
+    if (event.type === 'direct' && event.from.id !== me?.id && !inMessages) setUnread(true);
+  });
   useEffect(() => {
-    let startTime = Date.now();
+    if (inMessages) setUnread(false);
+  }, [inMessages]);
+  useEffect(() => {
+    const title = TITLES[pathname.split('/')[1]];
+    document.title = me && title ? `${title} · ISGO` : 'ISGO';
+  }, [pathname, me]);
 
-    const updateStats = () => {
-      const endTime = Date.now();
-      const timeSpent = Math.floor((endTime - startTime) / 60000); // Convert milliseconds to minutes
-
-      axios.post('https://isgoserver.ddns.net/updateStats', {
-        username,
-        classesOpened: 0,
-        minutesOnWebsite: timeSpent,
-        totalMessagesSent: 0,
-      }).catch(error => {
-        console.error('Error updating stats:', error);
-      });
-    };
-
-    window.addEventListener('beforeunload', updateStats);
-
-    return () => {
-      window.removeEventListener('beforeunload', updateStats);
-      updateStats();
-    };
-  }, [username]);
+  if (!ready) return <p className="loading">{online ? 'Loading…' : 'The server doesn’t answer. Trying again…'}</p>;
+  if (!me) return <SignIn />;
 
   return (
-    <div className="app-container">
-      {isAuthenticated && (
-        <div className="header">
-          <div className="header-left">
-            <button className="username-display" onClick={() => navigate('/profile')}>Logged in as: {username}</button>
-            <button className="nav-button home-button" onClick={() => navigate('/')}>Home</button>
-            <button className="nav-button classes-button" onClick={() => navigate('/classes')}>Classes</button>
-            <button className="nav-button create-class-button" onClick={() => navigate('/createclass')}>Create Class</button>
-          </div>
-          <button className="logout-button" onClick={logout}>Logout</button>
-        </div>
+    <>
+      <header className="top">
+        <Link to="/" className="brand">
+          <img src="/icon.svg" alt="" />
+          ISGO
+        </Link>
+        <nav>
+          <NavLink to="/" end>
+            Home
+          </NavLink>
+          <NavLink to="/classes">Classes</NavLink>
+          <NavLink to="/messages">
+            Messages
+            {unread && <span className="dot" role="img" aria-label="New" />}
+          </NavLink>
+        </nav>
+        <NavLink to={`/people/${me.id}`}>{me.name}</NavLink>
+        <button onClick={signOut}>Sign out</button>
+      </header>
+      {!online && (
+        <p className="banner" role="status">
+          The connection is gone. Trying again…
+        </p>
       )}
-      <div className="content">
-        <Routes>
-          <Route path="/" element={isAuthenticated ? <Home /> : <Navigate to="/login" />} />
-          <Route path="/classroom/:classId" element={isAuthenticated ? <Classroom /> : <Navigate to="/login" />} />
-          <Route path="/login" element={<Login />} />
-          <Route path="/register" element={<Register />} />
-          <Route path="/confirm" element={<Confirm />} />
-          <Route path="/userinfo" element={<UserInfo />} />
-          <Route path="/profile" element={<Profile />} />
-          <Route path="/createclass" element={isAuthenticated ? <CreateClass /> : <Navigate to="/login" />} />
-          <Route path="/classes" element={isAuthenticated ? <Classes /> : <Navigate to="/login" />} />
-          <Route path="/chat/:receiver" element={isAuthenticated ? <Chat /> : <Navigate to="/login" />} />
-        </Routes>
-      </div>
-    </div>
+      {demo && (
+        <p className="banner">
+          This is a demo that stays in your browser. Open a second tab with another name to see both sides.
+        </p>
+      )}
+      <Routes>
+        <Route index element={<Home />} />
+        <Route path="classes" element={<Classes />} />
+        <Route path="class/:id" element={<Classroom />} />
+        <Route path="messages/:to?" element={<Inbox />} />
+        <Route path="people/:id" element={<Profile />} />
+        <Route
+          path="*"
+          element={
+            <main>
+              <h1>There is nothing at this address.</h1>
+              <Link to="/">Go home</Link>
+            </main>
+          }
+        />
+      </Routes>
+    </>
   );
 }
-
-function App() {
-  return (
-    <AuthProvider>
-      <Router>
-        <AppContent />
-      </Router>
-    </AuthProvider>
-  );
-}
-
-export default App;
